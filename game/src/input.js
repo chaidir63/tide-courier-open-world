@@ -1,9 +1,13 @@
+/**
+ * input.js — Keyboard + mouse input abstraction.
+ */
+
 export function createInput(canvas) {
   const keysDown = new Set();
   const keysJustPressed = new Set();
   let clickTarget = null;
 
-  const handleKeyDown = (e) => {
+  function handleKeyDown(e) {
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
       e.preventDefault();
     }
@@ -11,27 +15,33 @@ export function createInput(canvas) {
       keysJustPressed.add(e.code);
     }
     keysDown.add(e.code);
-  };
+    // Resume audio context on first user gesture
+    if (window.__game && window.__game.audio) {
+      try { window.__game.audio.resume && window.__game.audio.resume(); } catch (_) {}
+    }
+  }
 
-  const handleKeyUp = (e) => {
+  function handleKeyUp(e) {
     keysDown.delete(e.code);
-  };
+  }
 
-  const handleClick = (e) => {
+  function handleClick(e) {
     const rect = canvas.getBoundingClientRect();
     const scaleX = 1280 / rect.width;
     const scaleY = 720 / rect.height;
     clickTarget = {
       x: (e.clientX - rect.left) * scaleX,
-      y: (e.clientY - rect.top) * scaleY
+      y: (e.clientY - rect.top) * scaleY,
     };
-  };
+  }
 
   window.addEventListener('keydown', handleKeyDown);
   window.addEventListener('keyup', handleKeyUp);
   canvas.addEventListener('mousedown', handleClick);
+  canvas.focus();
 
   return {
+    /** @returns {{x: number, y: number}} normalised direction or {0,0} */
     moveVector() {
       let x = 0;
       let y = 0;
@@ -67,11 +77,6 @@ export function createInput(canvas) {
       return false;
     },
 
-    pressed(code) {
-      if (keysJustPressed.has(code)) { keysJustPressed.delete(code); return true; }
-      return false;
-    },
-
     consumeAnyKey() {
       if (keysJustPressed.size > 0) {
         keysJustPressed.clear();
@@ -88,6 +93,6 @@ export function createInput(canvas) {
 
     clearClick() {
       clickTarget = null;
-    }
+    },
   };
 }

@@ -1,3 +1,8 @@
+/**
+ * main.js — Game bootstrap, rAF loop, update, render.
+ * Builds G exactly per spec, reads ?seed and ?shot.
+ */
+
 import * as Config from './config.js';
 import * as WorldData from './world-data.js';
 import * as Tide from './tide.js';
@@ -11,13 +16,13 @@ import * as RenderActors from './render-actors.js';
 import * as Hud from './hud.js';
 import * as Shots from './shots.js';
 
-// Parse URL parameters
+/* --- Parse URL params --- */
 const params = new URLSearchParams(window.location.search);
 const seed = parseInt(params.get('seed') || '1', 10);
 const shotName = params.get('shot') || null;
 const rng = Config.makeRng(seed);
 
-// Canvas setup & CSS letterbox
+/* --- Canvas setup & CSS letterbox --- */
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const W = 1280, H = 720;
@@ -30,23 +35,21 @@ function updateCSSSize() {
   const winH = window.innerHeight;
   let cw, ch;
   if (winW / winH > aspect) {
-    ch = winH;
-    cw = ch * aspect;
+    ch = winH; cw = ch * aspect;
   } else {
-    cw = winW;
-    ch = cw / aspect;
+    cw = winW; ch = cw / aspect;
   }
-  canvas.style.width = `${cw}px`;
-  canvas.style.height = `${ch}px`;
+  canvas.style.width = cw + 'px';
+  canvas.style.height = ch + 'px';
 }
 window.addEventListener('resize', updateCSSSize);
 updateCSSSize();
 
-// Input & Audio
+/* --- Input & Audio --- */
 const input = Input.createInput(canvas);
 const audio = Audio.createAudio();
 
-// Game State Initialization
+/* --- Game State Init --- */
 function initGame() {
   const decor = WorldData.buildWorldDecor(seed);
   const tide = Tide.createTide();
@@ -55,17 +58,22 @@ function initGame() {
   const player = Player.createPlayer(harbor.spot.x, harbor.spot.y);
   const boat = Boat.createBoat(harbor.dock.x, harbor.dock.y);
   const discovered = new Set(['harborhaven']);
-  
+
   const G = {
-    canvas, ctx, W, H, seed, rng, time: 0, state: 'title',
+    canvas, ctx, W, H, seed, rng,
+    time: 0, state: 'title',
     player, boat, tide, quests, decor,
     particles: [], floaters: [], toasts: [],
-    discovered, score: 0, coins: 0, elapsed: 0,
+    discovered: discovered,
+    score: 0, coins: 0, elapsed: 0,
     camera: { x: harbor.spot.x, y: harbor.spot.y, zoom: H / Config.VIEW_H },
-    input, audio, shot: shotName, promptText: '',
-    statusEl: document.getElementById('status')
+    input, audio,
+    shot: shotName,
+    promptText: '',
+    statusEl: document.getElementById('status'),
+    cameraLocked: false,
   };
-  
+
   if (G.shot) {
     Shots.applyShot(G, G.shot);
     G.shot = null;
@@ -75,16 +83,17 @@ function initGame() {
 
 let G = initGame();
 
-// Update Helpers
+/* --- NPC wandering --- */
+
 function updateNPCs(dt) {
   for (const npc of G.decor.npcs) {
     npc.wait -= dt;
     if (npc.wait <= 0) {
       if (npc.tx === undefined) {
         const angle = Math.random() * Math.PI * 2;
-        const dist = 30 + Math.random() * 50;
-        npc.tx = npc.homeX + Math.cos(angle) * dist;
-        npc.ty = npc.homeY + Math.sin(angle) * dist;
+        const d = 30 + Math.random() * 50;
+        npc.tx = npc.homeX + Math.cos(angle) * d;
+        npc.ty = npc.homeY + Math.sin(angle) * d;
         npc.wait = 1 + Math.random() * 2;
       } else {
         npc.tx = undefined;
@@ -94,18 +103,16 @@ function updateNPCs(dt) {
     if (npc.tx !== undefined) {
       const dx = npc.tx - npc.x;
       const dy = npc.ty - npc.y;
-      const d = Math.sqrt(dx*dx + dy*dy);
+      const d = Math.sqrt(dx * dx + dy * dy);
       if (d > 1) {
-        const speed = 40;
-        npc.x += (dx/d) * speed * dt;
-        npc.y += (dy/d) * speed * dt;
-        npc.phase = 'walk';
-      } else {
-        npc.phase = 'idle';
+        npc.x += (dx / d) * 40 * dt;
+        npc.y += (dy / d) * 40 * dt;
       }
     }
   }
 }
+
+/* --- Entity updates --- */
 
 function updateParticles(dt) {
   for (let i = G.particles.length - 1; i >= 0; i--) {
@@ -134,6 +141,8 @@ function updateToasts(dt) {
   }
 }
 
+/* --- Coin pickup --- */
+
 function pickupCoins() {
   const px = G.player.x, py = G.player.y;
   for (const coin of G.decor.coins) {
@@ -146,15 +155,19 @@ function pickupCoins() {
   }
 }
 
+/* --- Island discovery --- */
+
 function checkDiscovery() {
   const island = WorldData.islandAt(G.player.x, G.player.y);
   if (island && !G.discovered.has(island.id)) {
     G.discovered.add(island.id);
     G.score += 25;
     G.audio.discover();
-    G.toasts.push({ text: `Discovered ${island.name}! +25`, life: 3, color: '#fff' });
+    G.toasts.push({ text: 'Discovered ' + island.name + '! +25', life: 3, color: '#fff' });
   }
 }
+
+/* --- Interactions --- */
 
 function handleInteract() {
   if (!input.consumeInteract()) return;
@@ -165,20 +178,24 @@ function handleInteract() {
 function handleClick() {
   const click = input.clickTarget();
   if (click) {
-    const worldPos = Config.screenToWorld(G.camera, G.W, G.H, click.x, click.y);
-    G.player.clickGoal = worldPos;
+    const wp = Config.screenToWorld(G.camera, G.W, G.H, click.x, click.y);
+    G.player.clickGoal = wp;
     input.clearClick();
   }
 }
 
+/* --- Camera follow with lookahead --- */
+
 function updateCamera() {
-  if (G.cameraLocked) return; // screenshot staging holds the frame
+  if (G.cameraLocked) return;
   const targetX = G.player.x + G.player.vx * 0.35;
   const targetY = G.player.y + G.player.vy * 0.35;
-  const factor = 1 - Math.exp(-5 * (1/60));
+  const factor = 1 - Math.exp(-5 * (1 / 60));
   G.camera.x = Config.lerp(G.camera.x, targetX, factor);
   G.camera.y = Config.lerp(G.camera.y, targetY, factor);
 }
+
+/* --- Proximity prompt --- */
 
 function isAdjacentToLand(x, y) {
   for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
@@ -195,7 +212,7 @@ function updatePrompt() {
   if (qTarget) {
     const d = Config.dist(p.x, p.y, qTarget.x, qTarget.y);
     if (d < 90) {
-      G.promptText = G.quests.phase === 'pickup' ? 'E: Pick up parcel' : 'E: Deliver parcel';
+      G.promptText = qTarget.label;
       return;
     }
   }
@@ -219,7 +236,8 @@ function updatePrompt() {
   G.promptText = '';
 }
 
-// Main Update
+/* --- Main update for 'playing' state --- */
+
 function updatePlaying(dt) {
   Tide.updateTide(G.tide, dt);
   if (G.player.aboard) {
@@ -240,11 +258,12 @@ function updatePlaying(dt) {
   updatePrompt();
   if (G.statusEl) {
     const target = Quests.questTarget(G.quests);
-    G.statusEl.textContent = target ? `Task: ${target.label}` : 'All parcels delivered!';
+    G.statusEl.textContent = target ? 'Task: ' + target.label : 'All parcels delivered!';
   }
 }
 
-// Render
+/* --- Render: world, actors, HUD --- */
+
 function render() {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, G.W, G.H);
@@ -253,10 +272,21 @@ function render() {
   Hud.drawHud(ctx, G);
 }
 
-// Game Loop
+/* --- Track restart key for won-state handling --- */
+
+const keysJustPressed = new Set();
+function onKeyDown(e) {
+  if (!keysJustPressed.has(e.code)) keysJustPressed.add(e.code);
+}
+function onKeyUp(e) { keysJustPressed.delete(e.code); }
+window.addEventListener('keydown', onKeyDown);
+window.addEventListener('keyup', onKeyUp);
+
+/* --- Main rAF loop --- */
+
 let lastTime = 0;
 function loop(timestamp) {
-  const dt = Math.min((timestamp - lastTime) / 1000, 1/30);
+  const dt = Math.min((timestamp - lastTime) / 1000, 1 / 30);
   lastTime = timestamp;
   G.time += dt;
   G.elapsed += dt;
@@ -268,13 +298,15 @@ function loop(timestamp) {
     if (input.consumeAnyKey() || input.clickTarget() !== null) {
       G.state = 'playing';
       input.clearClick();
+      keysJustPressed.clear();
     }
   } else if (G.state === 'playing') {
     updatePlaying(dt);
   } else if (G.state === 'won') {
-    if (input.pressed('KeyR')) {
+    if (keysJustPressed.has('KeyR')) {
       G = initGame();
       G.state = 'playing';
+      keysJustPressed.delete('KeyR');
     }
   }
 
@@ -282,13 +314,15 @@ function loop(timestamp) {
   requestAnimationFrame(loop);
 }
 
-// Expose hooks for playtest
+/* --- Playtest hooks --- */
+
 window.__game = {
   get G() { return G; },
-  applyShot: (name) => { if(G.state==='playing') Shots.applyShot(G, name); },
-  setTideLevel: (level, rising) => Tide.setTideLevel(G.tide, level, rising),
-  teleport: (x, y) => { G.player.x = x; G.player.y = y; G.player.vx = 0; G.player.vy = 0; },
-  debugState: () => ({ ...G, decor: undefined, input: undefined, audio: undefined })
+  applyShot: function(name) { if (G.state === 'playing') Shots.applyShot(G, name); },
+  setTideLevel: function(level, rising) { Tide.setTideLevel(G.tide, level, rising); },
+  teleport: function(x, y) { G.player.x = x; G.player.y = y; G.player.vx = 0; G.player.vy = 0; },
+  debugState: function() { return { time: G.time, elapsed: G.elapsed, state: G.state, score: G.score, coins: G.coins, playerPos: { x: G.player.x, y: G.player.y }, tide: { phase: G.tide.phase, level: Tide.tideLevel(G.tide), rising: Tide.tideRising(G.tide), bridgeState: Tide.bridgeState(G.tide) }, quests: { index: G.quests.index, phase: G.quests.phase, delivered: G.quests.delivered }, carried: G.player.carrying, aboard: G.player.aboard }; }
 };
 
 requestAnimationFrame(loop);
+

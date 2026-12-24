@@ -1,72 +1,120 @@
-// A tiny static server for game/ (Node 22, standard library only), so an entry can be played
-// locally without a build step: `node serve.ts` serves game/ on http://localhost:8080.
-// It sends the MIME types a browser game needs, refuses any path outside game/, and otherwise
-// does nothing clever: this is a development convenience, not a web server for the internet.
-import { createReadStream, statSync } from 'node:fs';
+/**
+ * serve.ts — Tiny Node standard-library static file server for game/ on port 8080.
+ * Content types: html, js, css, png, jpg, json, svg. 404 for missing. No traversal outside game/.
+ * Resolves repo root from this file's location (import.meta.url).
+ */
+
 import { createServer } from 'node:http';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = resolve(fileURLToPath(new URL('./game', import.meta.url)));
-const args = process.argv.slice(2);
-const portIndex = args.indexOf('--port');
-const requested = portIndex === -1 ? 8080 : Number(args[portIndex + 1]);
-const port = Number.isInteger(requested) && requested > 0 && requested < 65536 ? requested : 8080;
+const __filename = fileURLToPath(import.meta.url);
+const REPO_ROOT = dirname(__filename);
+const GAME_DIR = join(REPO_ROOT, 'game');
 
-const MIME: Record<string, string> = {
+/** MIME type map for game/static file extensions. */
+const MIME = {
   '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
+  '.json': 'application/json',
   '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2',
-  '.glb': 'model/gltf-binary',
-  '.gltf': 'model/gltf+json',
-  '.bin': 'application/octet-stream',
-  '.wasm': 'application/wasm',
-  '.wav': 'audio/wav',
-  '.mp3': 'audio/mpeg',
-  '.ogg': 'audio/ogg',
-  '.txt': 'text/plain; charset=utf-8',
 };
 
-createServer((request, response) => {
-  const url = new URL(request.url ?? '/', 'http://localhost');
-  let pathname: string;
+/**
+ * Responds with a 404 not-found.
+ */
+function notFound(res) {
+  res.writeHead(404);
+  res.end('Not found');
+}
+
+/**
+ * Responds with a 403 forbidden (path-traversal guard).
+ */
+function forbidden(res) {
+  res.writeHead(403);
+  res.end('Forbidden');
+}
+
+const server = createServer((req, res) => {
+  // Only GET method
+  if (req.method !== 'GET') {
+    res.writeHead(405);
+    res.end('Method not allowed');
+    return;
+  }
+
+  // Parse pathname from URL; default to '/'
+  const parsedUrl = new URL(req.url || '/', 'http://localhost:8080');
+  let pathname = parsedUrl.pathname;
+
+  // Remove trailing slash for directory -> index.html
+  if (pathname.length > 1 && pathname.endsWith('/')) {
+    pathname = pathname.slice(0, -1);
+  }
+
+  // Resolve the file path relative to game/ directory
+  const filePath = join(GAME_DIR, pathname || 'index.html');
+
+  // Security: ensure no directory traversal outside game/
+  const normalized = join(GAME_DIR, pathname || 'index.html');
+  if (normalized !== GAME_DIR && !normalized.startsWith(GAME_DIR + '/')) {
+    forbidden(res);
+    return;
+  }
+
+  // Stat the file
+  let stat;
   try {
-    pathname = decodeURIComponent(url.pathname);
+    stat = statSync(filePath);
   } catch {
-    response.writeHead(400).end('bad request');
+    notFound(res);
     return;
   }
-  if (pathname.endsWith('/')) pathname += 'index.html';
-  const file = resolve(join(root, normalize(pathname)));
-  if (file !== root && !file.startsWith(root + sep)) {
-    response.writeHead(403).end('forbidden');
+
+  // Directories are served as index.html if present
+  if (stat.isDirectory()) {
+    const indexPath = join(filePath, 'index.html');
+    try {
+      const indexStat = statSync(indexPath);
+      if (!indexStat.isFile()) { notFound(res); return; }
+    } catch {
+      notFound(res);
+      return;
+    }
+    try {
+      const data = readFileSync(indexPath);
+      const ext = extname(indexPath).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+      res.end(data);
+    } catch {
+      notFound(res);
+    }
     return;
   }
-  let size: number;
+
+  // Read and send the file
   try {
-    const stats = statSync(file);
-    if (!stats.isFile()) throw new Error('not a file');
-    size = stats.size;
+    const data = readFileSync(filePath);
+    const ext = extname(filePath).toLowerCase();
+    const contentType = MIME[ext] || 'application/octet-stream';
+    res.writeHead(200, {
+      'Content-Type': contentType,
+      'Content-Length': data.length,
+      'Cache-Control': 'no-store',
+    });
+    res.end(data);
   } catch {
-    response.writeHead(404).end('not found');
-    return;
+    res.writeHead(500);
+    res.end('Internal server error');
   }
-  response.writeHead(200, {
-    'content-type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
-    'content-length': size,
-    'cache-control': 'no-store',
-  });
-  createReadStream(file).pipe(response);
-}).listen(port, '127.0.0.1', () => {
-  console.log(`game/ is on http://localhost:${port}`);
+});
+
+server.listen(8080, () => {
+  console.log('TIDELINE COURIER: serving game/ on http://localhost:8080');
 });

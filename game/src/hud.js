@@ -1,21 +1,30 @@
+/**
+ * hud.js — HUD overlay: banner, stats, minimap, tide gauge, toasts, prompts, overlays.
+ */
+
 import { PALETTE, WORLD_W, WORLD_H, clamp, lerp } from './config.js';
 import { ISLANDS, BRIDGES } from './world-data.js';
 import { tideLevel, tideRising, bridgeState } from './tide.js';
 import { currentParcel, questTarget } from './quests.js';
 
+/* --- Constants --- */
 const MAP_W = 260, MAP_H = 195;
 const TIDE_BAR_H = 24;
-const TOAST_MAX_TIME = 3.5;
+
+/* --- Helpers --- */
 
 function fmtTime(s) {
   const m = Math.floor(s / 60);
   const sec = Math.floor(s % 60);
-  return `${m}:${sec.toString().padStart(2, '0')}`;
+  return m + ':' + (sec < 10 ? '0' : '') + sec;
 }
 
-function drawText(ctx, text, x, y, size, color, align = 'center', baseline = 'middle', strokeColor = 'rgba(0,0,0,0.7)') {
+function drawText(ctx, text, x, y, size, color, align, baseline, strokeColor) {
+  align = align || 'center';
+  baseline = baseline || 'middle';
+  strokeColor = strokeColor || 'rgba(0,0,0,0.7)';
   ctx.save();
-  ctx.font = `bold ${size}px system-ui, -apple-system, sans-serif`;
+  ctx.font = 'bold ' + size + 'px system-ui, -apple-system, sans-serif';
   ctx.textAlign = align;
   ctx.textBaseline = baseline;
   ctx.strokeStyle = strokeColor;
@@ -43,6 +52,8 @@ function drawRoundedRect(ctx, x, y, w, h, r, fill, stroke) {
   if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
 }
 
+/* --- Minimap (top-right, 260×195) --- */
+
 function drawMinimap(ctx, G) {
   const mx = G.W - MAP_W - 20, my = 20;
   const scale = Math.min(MAP_W / WORLD_W, MAP_H / WORLD_H);
@@ -50,13 +61,13 @@ function drawMinimap(ctx, G) {
   const oy = my + (MAP_H - WORLD_H * scale) / 2;
 
   ctx.save();
-  ctx.fillStyle = PALETTE.sea || '#0d4d66';
+  ctx.fillStyle = PALETTE.seaDeep || '#0d4d66';
   ctx.fillRect(mx, my, MAP_W, MAP_H);
-  ctx.strokeStyle = PALETTE.ui_border || '#0a2e3d';
+  ctx.strokeStyle = '#0a2e3d';
   ctx.lineWidth = 3;
   ctx.strokeRect(mx, my, MAP_W, MAP_H);
 
-  // Bridges
+  // Bridges as lines
   ctx.strokeStyle = '#5a6b7c';
   ctx.lineWidth = 2;
   for (const b of BRIDGES) {
@@ -75,23 +86,21 @@ function drawMinimap(ctx, G) {
     // Sand ring
     ctx.beginPath();
     ctx.ellipse(ix, iy, rx * 1.05, ry * 1.05, 0, 0, Math.PI * 2);
-    ctx.fillStyle = PALETTE.sand || '#ecd9a0';
+    ctx.fillStyle = '#ecd9a0';
     ctx.fill();
     // Grass
     ctx.beginPath();
     ctx.ellipse(ix, iy, rx * 0.82, ry * 0.82, 0, 0, Math.PI * 2);
-    ctx.fillStyle = PALETTE.grass || '#58a85c';
+    ctx.fillStyle = '#58a85c';
     ctx.fill();
     // Dock dot
-    if (isl.dock) {
-      ctx.beginPath();
-      ctx.arc(ox + isl.dock.x * scale, oy + isl.dock.y * scale, 2, 0, Math.PI * 2);
-      ctx.fillStyle = '#333';
-      ctx.fill();
-    }
+    ctx.beginPath();
+    ctx.arc(ox + isl.dock.x * scale, oy + isl.dock.y * scale, 2, 0, Math.PI * 2);
+    ctx.fillStyle = '#333';
+    ctx.fill();
   }
 
-  // Boat (if not aboard)
+  // Boat icon (if not aboard)
   if (!G.player.aboard && G.boat) {
     const bx = ox + G.boat.x * scale;
     const by = oy + G.boat.y * scale;
@@ -116,12 +125,12 @@ function drawMinimap(ctx, G) {
     const pulse = Math.sin(G.time * 4) * 0.5 + 0.5;
     ctx.beginPath();
     ctx.arc(tx, ty, 4 + pulse * 6, 0, Math.PI * 2);
-    ctx.strokeStyle = `rgba(255, 200, 50, ${0.8 - pulse * 0.5})`;
+    ctx.strokeStyle = 'rgba(255,200,50,' + (0.8 - pulse * 0.5) + ')';
     ctx.lineWidth = 2;
     ctx.stroke();
   }
 
-  // Player
+  // Player dot
   const px = ox + G.player.x * scale;
   const py = oy + G.player.y * scale;
   ctx.beginPath();
@@ -133,9 +142,11 @@ function drawMinimap(ctx, G) {
   ctx.stroke();
 
   // Caption
-  drawText(ctx, '9 ISLANDS', mx + MAP_W / 2, my + MAP_H - 12, 14, PALETTE.text || '#e0e0e0', 'center', 'middle', 'rgba(0,0,0,0.8)');
+  drawText(ctx, '9 ISLANDS', mx + MAP_W / 2, my + MAP_H - 12, 14, '#e0e0e0');
   ctx.restore();
 }
+
+/* --- Tide Gauge (under minimap) --- */
 
 function drawTideGauge(ctx, G) {
   const mx = G.W - MAP_W - 20;
@@ -143,19 +154,18 @@ function drawTideGauge(ctx, G) {
   const w = MAP_W, h = TIDE_BAR_H;
 
   ctx.save();
-  // Bar bg
+  // Bar background
   drawRoundedRect(ctx, mx, my, w, h, 6, 'rgba(0,0,0,0.4)', '#333');
-  
+
   // Gradient fill
   const lvl = tideLevel(G.tide);
   const grad = ctx.createLinearGradient(mx, my, mx + w, my);
   grad.addColorStop(0, '#1b8a9e');
   grad.addColorStop(0.5, '#2aa3b8');
   grad.addColorStop(1, '#0d4d66');
-  ctx.fillStyle = grad;
   drawRoundedRect(ctx, mx + 2, my + 2, (w - 4) * lvl, h - 4, 4, grad);
 
-  // Marker
+  // Marker line
   const markerX = mx + 2 + (w - 4) * lvl;
   ctx.beginPath();
   ctx.moveTo(markerX, my - 2);
@@ -175,126 +185,146 @@ function drawTideGauge(ctx, G) {
   ctx.closePath();
   ctx.fill();
 
-  // Text
+  // Status text
   const state = bridgeState(G.tide).toUpperCase();
   const label = rising ? 'TIDE RISING' : 'TIDE FALLING';
-  drawText(ctx, `${label} — Bridges ${state}`, mx + w / 2, my + h + 14, 15, '#e2e8f0', 'center', 'middle', 'rgba(0,0,0,0.8)');
+  drawText(ctx, label + ' — Bridges ' + state, mx + w / 2, my + h + 14, 15, '#e2e8f0');
   ctx.restore();
 }
+
+/* --- Task Banner (top-centre) --- */
 
 function drawBanner(ctx, G) {
   const q = G.quests;
   const parcel = currentParcel(q);
   const target = questTarget(q);
   let text = '';
-  
+
   if (q.delivered >= 12 || q.phase === 'done') {
     text = 'All 12 parcels delivered!';
   } else if (parcel && target) {
     const action = q.phase === 'pickup' ? 'Pickup' : 'Deliver';
-    const isl = ISLANDS.find(i => i.id === target.island);
-    const islName = isl ? isl.name : target.island;
-    text = `Parcel ${q.index + 1}/12 — ${action} ${parcel.item} to ${parcel.recipient}, ${islName}`;
+    let islName = target.island;
+    for (const isl of ISLANDS) {
+      if (isl.id === target.island) { islName = isl.name; break; }
+    }
+    text = 'Parcel ' + (q.index + 1) + '/12 — ' + action + ' ' +
+           parcel.item + ' to ' + parcel.recipient + ', ' + islName;
   } else {
     text = 'No active parcel';
   }
 
   ctx.font = 'bold 16px sans-serif';
-  const bw = Math.min(840, Math.max(420, ctx.measureText(text).width + 40)), bh = 44;
-  const bx = Math.min(G.W / 2, 985 - bw / 2), by = 28;
+  const bw = Math.min(840, Math.max(420, ctx.measureText(text).width + 40));
+  const bh = 44;
+  const bx = G.W / 2;
+  const by = 28;
   ctx.save();
-  drawRoundedRect(ctx, bx - bw / 2, by - bh / 2, bw, bh, 8, 'rgba(10, 46, 61, 0.85)', PALETTE.ui_border || '#1b8a9e');
-  drawText(ctx, text, bx, by, 16, '#f1f5f9', 'center', 'middle', 'rgba(0,0,0,0.6)');
+  drawRoundedRect(ctx, bx - bw / 2, by - bh / 2, bw, bh, 8,
+    'rgba(10,46,61,0.85)', '#1b8a9e');
+  drawText(ctx, text, bx, by, 16, '#f1f5f9');
   ctx.restore();
 }
+
+/* --- Stats (top-left) --- */
 
 function drawStats(ctx, G) {
   const x = 20, y = 20;
   ctx.save();
-  drawText(ctx, `Score: ${G.score}`, x, y, 16, '#e2e8f0', 'left', 'top', 'rgba(0,0,0,0.7)');
-  drawText(ctx, `Parcels: ${G.quests.delivered}/12`, x, y + 24, 16, '#e2e8f0', 'left', 'top', 'rgba(0,0,0,0.7)');
-  drawText(ctx, `Coins: ${G.coins}`, x, y + 48, 16, '#e2e8f0', 'left', 'top', 'rgba(0,0,0,0.7)');
-  drawText(ctx, `Time: ${fmtTime(G.elapsed)}`, x, y + 72, 16, '#e2e8f0', 'left', 'top', 'rgba(0,0,0,0.7)');
+  drawText(ctx, 'Score: ' + G.score, x, y, 16, '#e2e8f0', 'left', 'top');
+  drawText(ctx, 'Parcels: ' + G.quests.delivered + '/12', x, y + 24, 16, '#e2e8f0', 'left', 'top');
+  drawText(ctx, 'Coins: ' + G.coins, x, y + 48, 16, '#e2e8f0', 'left', 'top');
+  drawText(ctx, 'Time: ' + fmtTime(G.elapsed), x, y + 72, 16, '#e2e8f0', 'left', 'top');
   ctx.restore();
 }
+
+/* --- Toasts (bottom-centre) --- */
 
 function drawToasts(ctx, G) {
   const toasts = G.toasts || [];
   const startX = G.W / 2;
   let startY = G.H - 140;
-  
   ctx.save();
   for (let i = 0; i < toasts.length; i++) {
     const t = toasts[i];
-    const alpha = Math.min(1, Math.max(0, (t.life ?? 3) / 0.6));
+    const alpha = Math.min(1, Math.max(0, (t.life || 3) / 0.6));
     if (alpha <= 0) continue;
     const y = startY + i * 32;
     ctx.globalAlpha = alpha;
     ctx.font = 'bold 15px sans-serif';
     const tw = Math.max(280, ctx.measureText(t.text).width + 36);
-    drawRoundedRect(ctx, startX - tw / 2, y - 14, tw, 28, 6, 'rgba(10, 46, 61, 0.9)', t.color || '#3b82f6');
-    drawText(ctx, t.text, startX, y, 15, '#fff', 'center', 'middle', 'rgba(0,0,0,0.5)');
+    drawRoundedRect(ctx, startX - tw / 2, y - 14, tw, 28, 6,
+      'rgba(10,46,61,0.9)', t.color || '#3b82f6');
+    drawText(ctx, t.text, startX, y, 15, '#fff');
   }
   ctx.globalAlpha = 1;
   ctx.restore();
 }
 
+/* --- Prompt (above courier) --- */
+
 function drawPrompt(ctx, G) {
   if (!G.promptText) return;
   ctx.font = 'bold 16px sans-serif';
-  const pw = Math.max(160, ctx.measureText(G.promptText).width + 36), ph = 32;
+  const pw = Math.max(160, ctx.measureText(G.promptText).width + 36);
+  const ph = 32;
   const px = G.W / 2 - pw / 2;
   const py = G.H - 190;
   ctx.save();
-  drawRoundedRect(ctx, px, py, pw, ph, 16, 'rgba(10, 46, 61, 0.9)', PALETTE.ui_border || '#1b8a9e');
-  drawText(ctx, G.promptText, G.W / 2, py + ph / 2, 16, '#fbbf24', 'center', 'middle', 'rgba(0,0,0,0.6)');
+  drawRoundedRect(ctx, px, py, pw, ph, 16, 'rgba(10,46,61,0.9)', '#1b8a9e');
+  drawText(ctx, G.promptText, G.W / 2, py + ph / 2, 16, '#fbbf24');
   ctx.restore();
 }
+
+/* --- Controls hint (bottom-left) --- */
 
 function drawControlsHint(ctx, G) {
   ctx.save();
   ctx.globalAlpha = 0.7;
-  drawText(ctx, 'WASD/Arrows: Move | Shift: Sprint | E: Interact | Space: Bell | Click: Move', 20, G.H - 24, 14, '#94a3b8', 'left', 'middle', 'rgba(0,0,0,0.5)');
+  drawText(ctx, 'WASD/Arrows: Move | Shift: Sprint | E: Interact | Space: Bell | Click: Move',
+    20, G.H - 24, 14, '#94a3b8', 'left', 'middle');
   ctx.globalAlpha = 1;
   ctx.restore();
 }
 
+/* --- Title Overlay --- */
+
 function drawTitleOverlay(ctx, G) {
   ctx.save();
-  ctx.fillStyle = 'rgba(5, 20, 30, 0.85)';
+  ctx.fillStyle = 'rgba(5,20,30,0.85)';
   ctx.fillRect(0, 0, G.W, G.H);
-  
   const cx = G.W / 2, cy = G.H / 2;
-  drawText(ctx, 'TIDELINE COURIER', cx, cy - 140, 36, '#f8fafc', 'center', 'middle', 'rgba(0,0,0,0.8)');
-  drawText(ctx, '9 Islands • 3 Tide Bridges • 12 Parcels', cx, cy - 90, 18, '#94a3b8', 'center', 'middle', 'rgba(0,0,0,0.6)');
-  drawText(ctx, 'Race the rising tide before the bridges drown.', cx, cy - 50, 16, '#cbd5e1', 'center', 'middle', 'rgba(0,0,0,0.5)');
-  
+  drawText(ctx, 'TIDELINE COURIER', cx, cy - 140, 36, '#f8fafc');
+  drawText(ctx, '9 Islands • 3 Tide Bridges • 12 Parcels', cx, cy - 90, 18, '#94a3b8');
+  drawText(ctx, 'Race the rising tide before the bridges drown.', cx, cy - 50, 16, '#cbd5e1');
   ctx.save();
   ctx.globalAlpha = 0.8 + Math.sin(G.time * 3) * 0.2;
-  drawText(ctx, 'Press any key or click to start', cx, cy + 60, 20, '#fbbf24', 'center', 'middle', 'rgba(0,0,0,0.7)');
+  drawText(ctx, 'Press any key or click to start', cx, cy + 60, 20, '#fbbf24');
   ctx.restore();
-  
-  drawText(ctx, 'WASD/Arrows: Move | Shift: Sprint | E: Interact | Space: Bell | Click: Move', cx, cy + 110, 15, '#64748b', 'center', 'middle', 'rgba(0,0,0,0.5)');
+  drawText(ctx, 'WASD/Arrows: Move | Shift: Sprint | E: Interact | Space: Bell | Click: Move',
+    cx, cy + 110, 15, '#64748b');
   ctx.restore();
 }
 
+/* --- Win Overlay --- */
+
 function drawWinOverlay(ctx, G) {
   ctx.save();
-  ctx.fillStyle = 'rgba(5, 20, 30, 0.85)';
+  ctx.fillStyle = 'rgba(5,20,30,0.85)';
   ctx.fillRect(0, 0, G.W, G.H);
-  
   const cx = G.W / 2, cy = G.H / 2;
-  drawText(ctx, 'All Parcels Delivered!', cx, cy - 100, 32, '#fbbf24', 'center', 'middle', 'rgba(0,0,0,0.8)');
-  drawText(ctx, `Time: ${fmtTime(G.elapsed)}`, cx, cy - 40, 20, '#e2e8f0', 'center', 'middle', 'rgba(0,0,0,0.6)');
-  drawText(ctx, `Score: ${G.score}`, cx, cy - 10, 20, '#e2e8f0', 'center', 'middle', 'rgba(0,0,0,0.6)');
-  drawText(ctx, `Coins: ${G.coins}`, cx, cy + 20, 20, '#e2e8f0', 'center', 'middle', 'rgba(0,0,0,0.6)');
-  
+  drawText(ctx, 'All Parcels Delivered!', cx, cy - 100, 32, '#fbbf24');
+  drawText(ctx, 'Time: ' + fmtTime(G.elapsed), cx, cy - 40, 20, '#e2e8f0');
+  drawText(ctx, 'Score: ' + G.score, cx, cy - 10, 20, '#e2e8f0');
+  drawText(ctx, 'Coins: ' + G.coins, cx, cy + 20, 20, '#e2e8f0');
   ctx.save();
   ctx.globalAlpha = 0.8 + Math.sin(G.time * 3) * 0.2;
-  drawText(ctx, 'Press R to restart', cx, cy + 80, 18, '#f8fafc', 'center', 'middle', 'rgba(0,0,0,0.7)');
+  drawText(ctx, 'Press R to restart', cx, cy + 80, 18, '#f8fafc');
   ctx.restore();
   ctx.restore();
 }
+
+/* --- Main HUD entry --- */
 
 export function drawHud(ctx, G) {
   if (G.state === 'title') {

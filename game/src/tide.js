@@ -1,103 +1,85 @@
+/**
+ * tide.js — Simulates a sinusoidal tide cycle.
+ */
+
 import { TIDE_PERIOD } from './config.js';
 import { groundAt } from './world-data.js';
 
-/**
- * Creates a new tide state object.
- * Starts at phase PI/3, yielding level ~0.25 and rising.
- * @returns {{ phase: number }}
- */
 export function createTide() {
-  return { phase: Math.PI / 3 };
+  return { phase: Math.PI / 3 };       // starts low-ish, rising
 }
 
-/**
- * Advances the tide phase by dt seconds.
- * @param {{ phase: number }} tide
- * @param {number} dt
- */
 export function updateTide(tide, dt) {
-  tide.phase += (2 * Math.PI / TIDE_PERIOD) * dt;
-  if (tide.phase > 2 * Math.PI) {
-    tide.phase -= 2 * Math.PI;
-  }
+  const speed = 2 * Math.PI / TIDE_PERIOD;
+  tide.phase = (tide.phase + speed * dt) % (2 * Math.PI);
 }
 
 /**
  * Returns current tide level 0..1.
- * @param {{ phase: number }} tide
- * @returns {number}
+ * Formula: level = 0.5 - 0.5 * cos(phase)
+ * At phase=0: level=0 (lowest). At phase=PI: level=1 (highest).
  */
 export function tideLevel(tide) {
   return 0.5 - 0.5 * Math.cos(tide.phase);
 }
 
-/**
- * Returns true if tide is currently rising.
- * @param {{ phase: number }} tide
- * @returns {boolean}
- */
+/** Returns true if tide is currently rising. */
 export function tideRising(tide) {
   return Math.sin(tide.phase) > 0;
 }
 
 /**
  * Returns bridge state based on current tide level.
- * @param {{ phase: number }} tide
- * @returns {'open'|'flooding'|'drowned'}
+ * Bridges open < 0.5, flooding 0.5..0.72, drowned > 0.72.
  */
 export function bridgeState(tide) {
-  const level = tideLevel(tide);
-  if (level < 0.5) return 'open';
-  if (level <= 0.72) return 'flooding';
+  const lv = tideLevel(tide);
+  if (lv < 0.5) return 'open';
+  if (lv < 0.72) return 'flooding';
   return 'drowned';
 }
 
 /**
- * Determines if a world coordinate is walkable given the current tide.
- * @param {number} x
- * @param {number} y
- * @param {{ phase: number }} tide
- * @returns {boolean}
+ * Is (x,y) walkable given the tide?
+ * grass always, sand when level < 0.8, bridge (entry gating in player),
+ * deep never walkable.
  */
 export function isWalkableAt(x, y, tide) {
   const ground = groundAt(x, y);
   const level = tideLevel(tide);
-
   if (ground === 'grass') return true;
   if (ground === 'deep') return false;
   if (ground === 'sand') return level < 0.8;
-  if (ground === 'bridge') return true; // Entry gating handled by player logic
+  if (ground === 'bridge') return true; // entry gating done by player
   return false;
 }
 
 /**
- * Returns wading depth 0..1 at a coordinate. 0 means dry, >0 means splashing.
- * @param {number} x
- * @param {number} y
- * @param {{ phase: number }} tide
- * @returns {number}
+ * Returns wading depth 0..1 at a coordinate.
+ * 0 = dry, >0 = splashing (sand and tide > 0.55).
  */
 export function wadingDepthAt(x, y, tide) {
   const ground = groundAt(x, y);
   const level = tideLevel(tide);
-
   if (ground !== 'sand') return 0;
   if (level < 0.55) return 0;
-  return Math.min(1, (level - 0.55) / (0.8 - 0.55));
+  return Math.min(1, (level - 0.55) / 0.25);
 }
 
 /**
  * Forces the tide to a specific level, adjusting phase for rising or falling.
- * @param {{ phase: number }} tide
- * @param {number} level 0..1
- * @param {boolean} rising
  */
 export function setTideLevel(tide, level, rising) {
   level = Math.max(0, Math.min(1, level));
-  const cosPhase = 1 - 2 * level;
+  const cosVal = 1 - 2 * level;
   if (rising) {
-    tide.phase = Math.acos(cosPhase);
+    tide.phase = Math.acos(clamp(cosVal, -1, 1));
   } else {
-    tide.phase = 2 * Math.PI - Math.acos(cosPhase);
+    tide.phase = 2 * Math.PI - Math.acos(clamp(cosVal, -1, 1));
   }
+}
+
+// Re-export clamp for setTideLevel
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
 }
